@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MediStock – Dispensary Inventory</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { background: #0d1117; height: 100%; }
+    input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); }
+    ::-webkit-scrollbar { display: none; }
+    select option { background: #161b22; color: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useCallback } = React;
+
+    // Storage
+    const KEYS = { drugs: "ms_drugs", dispense: "ms_dispense", suppliers: "ms_suppliers" };
+    const load = k => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
+    const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+    // Helpers
+    const todayStr = () => new Date().toISOString().slice(0,10);
+    const fmtDate  = d => { if (!d) return "—"; const [y,m,dy] = d.split("-"); return `${dy}/${m}/${y}`; };
+    const addDays  = (d,n) => { const dt = new Date(d); dt.setDate(dt.getDate()+n); return dt.toISOString().slice(0,10); };
+    const diffDays = d => Math.ceil((new Date(d) - new Date()) / 86400000);
+    const uid      = () => Math.random().toString(36).slice(2,10);
+
+    const DRUG_TYPES = ["Tablet","Syrup","Cream","Ointment","Antibiotic","Injection","Capsule","Drops","Other"];
+    const PKG_TYPES  = ["Box","Bottle","Tube","Sachet","Vial","Blister","Strip","Jar","Other"];
+    const UNITS      = ["Tablets","ml","mg","Capsules","Pieces","Units","g","Sachets"];
+
+    const stockStatus = d => {
+      const n = diffDays(d.expiryDate);
+      if (n <= 0)  return "expired";
+      if (n <= 90) return "expiring";
+      return "safe";
+    };
+
+    const C = {
+      bg:"#0d1117", surface:"#161b22", card:"#1c2230", border:"#2d3748",
+      green:"#22c55e", greenBg:"#052e16",
+      amber:"#f59e0b", amberBg:"#431407",
+      red:"#ef4444",   redBg:"#450a0a",
+      blue:"#3b82f6",  blueBg:"#1e3a5f",
+      purple:"#a855f7",
+      text:"#f1f5f9",  textMid:"#94a3b8", textDim:"#64748b",
+    };
+
+    const css = {
+      app:       { background:C.bg, minHeight:"100vh", fontFamily:"'Segoe UI',system-ui,sans-serif", color:C.text, maxWidth:480, margin:"0 auto", paddingBottom:80 },
+      header:    { background:C.surface, borderBottom:`1px solid ${C.border}`, padding:"13px 16px", display:"flex", alignItems:"center", gap:12, position:"sticky", top:0, zIndex:50 },
+      logo:      { width:36, height:36, borderRadius:9, background:"linear-gradient(135deg,#22c55e,#16a34a)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:18 },
+      page:      { padding:"14px 14px 0" },
+      nav:       { display:"flex", background:C.surface, borderTop:`1px solid ${C.border}`, position:"fixed", bottom:0, left:"50%", transform:"translateX(-50%)", width:"100%", maxWidth:480, zIndex:50 },
+      navBtn:    a => ({ flex:1, padding:"9px 0 7px", border:"none", background:"none", color:a?C.green:C.textDim, cursor:"pointer", fontSize:10, fontWeight:a?700:400, display:"flex", flexDirection:"column", alignItems:"center", gap:2 }),
+      statGrid:  { display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:14 },
+      statCard:  (c,bg) => ({ background:bg, border:`1px solid ${c}33`, borderRadius:12, padding:"11px 14px" }),
+      statLbl:   { fontSize:10, fontWeight:700, letterSpacing:1.5, color:C.textMid, marginBottom:3 },
+      statNum:   c => ({ fontSize:30, fontWeight:800, color:c }),
+      card:      { background:C.card, border:`1px solid ${C.border}`, borderRadius:12, padding:13, marginBottom:9 },
+      badge:     (c,bg) => ({ display:"inline-block", background:bg, color:c, border:`1px solid ${c}44`, borderRadius:20, padding:"2px 9px", fontSize:11, fontWeight:700, marginRight:5 }),
+      secTitle:  { fontSize:10, fontWeight:700, color:C.textDim, letterSpacing:2, marginBottom:9, marginTop:3 },
+      label:     { fontSize:11, fontWeight:700, color:C.textMid, letterSpacing:1, display:"block", marginBottom:4 },
+      input:     { width:"100%", background:C.surface, border:`1px solid ${C.border}`, borderRadius:8, padding:"9px 11px", color:C.text, fontSize:14, outline:"none", boxSizing:"border-box" },
+      select:    { width:"100%", background:C.surface, border:`1px solid ${C.border}`, borderRadius:8, padding:"9px 11px", color:C.text, fontSize:14, outline:"none", boxSizing:"border-box" },
+      row2:      { display:"grid", gridTemplateColumns:"1fr 1fr", gap:11, marginBottom:12 },
+      fg:        { marginBottom:12 },
+      btnGreen:  { width:"100%", background:C.green, border:"none", borderRadius:10, padding:"12px", color:"#fff", fontWeight:700, fontSize:15, cursor:"pointer", marginBottom:7 },
+      btnGhost:  { width:"100%", background:"none", border:`1px solid ${C.border}`, borderRadius:10, padding:"10px", color:C.textMid, fontWeight:600, fontSize:14, cursor:"pointer" },
+      btnRed:    { background:C.red, border:"none", borderRadius:8, padding:"7px 13px", color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" },
+      pillRow:   { display:"flex", gap:7, overflowX:"auto", paddingBottom:7, marginBottom:11, scrollbarWidth:"none" },
+      pill:      a => ({ background:a?C.green:C.surface, color:a?"#fff":C.textMid, border:`1px solid ${a?C.green:C.border}`, borderRadius:20, padding:"5px 13px", fontSize:12, fontWeight:600, cursor:"pointer", whiteSpace:"nowrap" }),
+      searchBar: { background:C.surface, border:`1px solid ${C.border}`, borderRadius:10, padding:"9px 13px", color:C.text, fontSize:14, width:"100%", outline:"none", marginBottom:11, boxSizing:"border-box" },
+      empty:     { textAlign:"center", padding:"36px 18px", color:C.textDim },
+      dispCtrl:  { display:"flex", alignItems:"center", background:C.surface, border:`1px solid ${C.border}`, borderRadius:20, overflow:"hidden" },
+      dispBtn:   { background:"none", border:"none", color:C.green, fontSize:20, padding:"5px 15px", cursor:"pointer", fontWeight:700 },
+      dateNav:   { display:"flex", alignItems:"center", justifyContent:"space-between", background:C.card, border:`1px solid ${C.border}`, borderRadius:10, padding:"9px 13px", marginBottom:13 },
+      dateNavBtn:{ background:"none", border:"none", color:C.green, fontSize:22, cursor:"pointer", padding:"0 5px" },
+      dispRow:   { background:C.surface, border:`1px solid ${C.border}`, borderRadius:10, padding:"9px 13px", marginBottom:7, display:"flex", justifyContent:"space-between", alignItems:"center" },
+      alertAmber:{ background:C.amberBg, border:`1px solid ${C.amber}44`, borderRadius:10, padding:11, marginBottom:7, display:"flex", gap:9, alignItems:"flex-start" },
+      alertRed:  { background:C.redBg,   border:`1px solid ${C.red}44`,   borderRadius:10, padding:11, marginBottom:7, display:"flex", gap:9, alignItems:"flex-start" },
+      formCard:  { background:C.card, border:`1px solid ${C.border}`, borderRadius:13, padding:16, marginBottom:14 },
+      msg:       ok => ({ background:ok?C.greenBg:C.redBg, border:`1px solid ${ok?C.green:C.red}44`, borderRadius:8, padding:"9px 13px", marginBottom:12, fontWeight:600, color:ok?C.green:C.red }),
+    };
+
+    // ── Field helper ──────────────────────────────────────────────────────────
+    function FG({ label, value, onChange, type="text", placeholder, req }) {
+      return (
+        <div style={css.fg}>
+          <label style={{...css.label, color:req?C.green:C.textMid}}>{label}</label>
+          <input style={{...css.input, borderColor:req?C.green+"55":C.border}} type={type} value={value||""} onChange={e=>onChange(e.target.value)} placeholder={placeholder||""} />
+        </div>
+      );
+    }
+
+    // ── APP ───────────────────────────────────────────────────────────────────
+    function App() {
+      const [tab, setTab]           = useState("home");
+      const [drugs, setDrugs]       = useState(() => load(KEYS.drugs)     || []);
+      const [log, setLog]           = useState(() => load(KEYS.dispense)  || {});
+      const [suppliers, setSup]     = useState(() => load(KEYS.suppliers) || []);
+
+      const saveDrugs = d  => { setDrugs(d);    save(KEYS.drugs,    d); };
+      const saveLog   = l  => { setLog(l);       save(KEYS.dispense, l); };
+      const saveSup   = s  => { setSup(s);       save(KEYS.suppliers,s); };
+
+      const tabs = [
+        {id:"home",     icon:"🏠", label:"Home"},
+        {id:"stock",    icon:"📦", label:"Stock"},
+        {id:"add",      icon:"➕", label:"Add"},
+        {id:"dispense", icon:"💊", label:"Dispense"},
+        {id:"expiry",   icon:"⏰", label:"Expiry"},
+        {id:"suppliers",icon:"🏭", label:"Suppliers"},
+      ];
+
+      return (
+        <div style={css.app}>
+          <div style={css.header}>
+            <div style={css.logo}>💊</div>
+            <div>
+              <div style={{fontSize:17, fontWeight:700}}>MediStock</div>
+              <div style={{fontSize:10, color:C.textDim, letterSpacing:1}}>DISPENSARY INVENTORY</div>
+            </div>
+          </div>
+
+          {tab==="home"      && <HomePage      drugs={drugs} log={log} />}
+          {tab==="stock"     && <StockPage     drugs={drugs} saveDrugs={saveDrugs} suppliers={suppliers} />}
+          {tab==="add"       && <AddPage       drugs={drugs} saveDrugs={saveDrugs} suppliers={suppliers} onDone={()=>setTab("stock")} />}
+          {tab==="dispense"  && <DispensePage  drugs={drugs} saveDrugs={saveDrugs} log={log} saveLog={saveLog} />}
+          {tab==="expiry"    && <ExpiryPage    drugs={drugs} saveDrugs={saveDrugs} />}
+          {tab==="suppliers" && <SuppliersPage suppliers={suppliers} saveSup={saveSup} />}
+
+          <nav style={css.nav}>
+            {tabs.map(t=>(
+              <button key={t.id} style={css.navBtn(tab===t.id)} onClick={()=>setTab(t.id)}>
+                <span style={{fontSize:19, opacity:tab===t.id?1:0.5}}>{t.icon}</span>
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+      );
+    }
+
+    // ── HOME ──────────────────────────────────────────────────────────────────
+    function HomePage({ drugs, log }) {
+      const safe     = drugs.filter(d=>stockStatus(d)==="safe").length;
+      const expiring = drugs.filter(d=>stockStatus(d)==="expiring").length;
+      const expired  = drugs.filter(d=>stockStatus(d)==="expired").length;
+      const todayLog = log[todayStr()] || [];
+      const alerts   = drugs.filter(d=>stockStatus(d)!=="safe");
+
+      return (
+        <div style={css.page}>
+          <div style={{...css.secTitle,marginTop:6}}>OVERVIEW</div>
+          <div style={css.statGrid}>
+            <div style={css.statCard(C.blue,C.blueBg)}>
+              <div style={css.statLbl}>TOTAL DRUGS</div>
+              <div style={css.statNum(C.blue)}>{drugs.length}</div>
+            </div>
+            <div style={css.statCard(C.green,C.greenBg)}>
+              <div style={css.statLbl}>SAFE STOCK</div>
+              <div style={css.statNum(C.green)}>{safe}</div>
+            </div>
+            <div style={css.statCard(C.amber,C.amberBg)}>
+              <div style={css.statLbl}>EXPIRING SOON</div>
+              <div style={css.statNum(C.amber)}>{expiring}</div>
+            </div>
+            <div style={css.statCard(C.red,C.redBg)}>
+              <div style={css.statLbl}>EXPIRED</div>
+              <div style={css.statNum(C.red)}>{expired}</div>
+            </div>
+          </div>
+
+          <div style={css.secTitle}>ALERTS</div>
+          {alerts.length===0
+            ? <div style={{...css.card, textAlign:"center", color:C.textDim, padding:"18px"}}>✅ All clear — no alerts today</div>
+            : alerts.map(d=>(
+              <div key={d.id} style={stockStatus(d)==="expired"?css.alertRed:css.alertAmber}>
+                <span style={{fontSize:18}}>{stockStatus(d)==="expired"?"🔴":"🟡"}</span>
+                <div>
+                  <div style={{fontWeight:700}}>{d.name}</div>
+                  <div style={{fontSize:12,color:C.textMid}}>
+                    {stockStatus(d)==="expired"?"EXPIRED":`Expires in ${diffDays(d.expiryDate)} days`} — {fmtDate(d.expiryDate)}
+                  </div>
+                </div>
+              </div>
+            ))
+          }
+
+          <div style={{...css.secTitle,marginTop:14}}>TODAY — {fmtDate(todayStr())}</div>
+          {todayLog.length===0
+            ? <div style={{...css.card, textAlign:"center", color:C.textDim, padding:"14px"}}>No dispensing recorded today</div>
+            : todayLog.map((e,i)=>(
+              <div key={i} style={css.dispRow}>
+                <div>
+                  <div style={{fontWeight:700,fontSize:14}}>{e.name}</div>
+                  <div style={{fontSize:12,color:C.textMid}}>{e.type}</div>
+                </div>
+                <div style={{textAlign:"right"}}>
+                  <div style={{fontWeight:700,color:C.red}}>−{e.qty}</div>
+                  <div style={{fontSize:11,color:C.textDim}}>{e.unit}</div>
+                </div>
+              </div>
+            ))
+          }
+
+          <div style={{...css.secTitle,marginTop:14}}>ALL STOCK</div>
+          {drugs.length===0
+            ? <div style={css.empty}>No drugs in inventory yet</div>
+            : drugs.map(d=>{
+                const st=stockStatus(d);
+                const col=st==="expired"?C.red:st==="expiring"?C.amber:C.green;
+                const bg =st==="expired"?C.redBg:st==="expiring"?C.amberBg:C.greenBg;
+                return (
+                  <div key={d.id} style={{...css.dispRow,marginBottom:7}}>
+                    <div style={{display:"flex",alignItems:"center",gap:9}}>
+                      <div style={{width:7,height:7,borderRadius:"50%",background:col,flexShrink:0}}/>
+                      <span style={{fontWeight:600}}>{d.name}</span>
+                    </div>
+                    <div style={{display:"flex",alignItems:"center",gap:7}}>
+                      <span style={{fontSize:12,color:C.textMid}}>{d.quantity} {d.unit}</span>
+                      <span style={css.badge(col,bg)}>{st==="safe"?"In Stock":st==="expiring"?"Expiring":"Expired"}</span>
+                    </div>
+                  </div>
+                );
+              })
+          }
+        </div>
+      );
+    }
+
+    // ── STOCK ─────────────────────────────────────────────────────────────────
+    function StockPage({ drugs, saveDrugs, suppliers }) {
+      const [search, setSearch]   = useState("");
+      const [filter, setFilter]   = useState("All");
+      const [editing, setEditing] = useState(null);
+
+      if (editing) return <EditPage drug={editing} drugs={drugs} saveDrugs={saveDrugs} suppliers={suppliers} onBack={()=>setEditing(null)} />;
+
+      const filtered = drugs.filter(d=>
+        (filter==="All"||d.drugType===filter) &&
+        (d.name.toLowerCase().includes(search.toLowerCase())||
+         (d.supplier||"").toLowerCase().includes(search.toLowerCase())||
+         (d.invoiceNo||"").toLowerCase().includes(search.toLowerCase()))
+      );
+
+      return (
+        <div style={css.page}>
+          <input style={css.searchBar} placeholder="🔍  Search name, supplier, invoice…" value={search} onChange={e=>setSearch(e.target.value)} />
+          <div style={css.pillRow}>
+            {["All",...DRUG_TYPES].map(t=>(
+              <button key={t} style={css.pill(filter===t)} onClick={()=>setFilter(t)}>{t}</button>
+            ))}
+          </div>
+          <div style={css.secTitle}>{filtered.length} drug{filtered.length!==1?"s":""}</div>
+          {filtered.length===0 ? <div style={css.empty}>No drugs found</div>
+            : filtered.map(d=>{
+                const st=stockStatus(d);
+                const col=st==="expired"?C.red:st==="expiring"?C.amber:C.green;
+                const bg =st==="expired"?C.redBg:st==="expiring"?C.amberBg:C.greenBg;
+                return (
+                  <div key={d.id} style={css.card}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                      <div style={{fontSize:15,fontWeight:700,marginBottom:5}}>{d.name}</div>
+                      <span style={css.badge(col,bg)}>{st==="safe"?"In Stock":st==="expiring"?"Expiring":"Expired"}</span>
+                    </div>
+                    <div style={{marginBottom:7}}>
+                      <span style={css.badge(C.purple,"#3b0764")}>{d.drugType}</span>
+                      <span style={css.badge(C.blue,C.blueBg)}>{d.packageType}</span>
+                    </div>
+                    <div style={{fontSize:12,color:C.textMid,display:"flex",gap:11,flexWrap:"wrap",marginBottom:9}}>
+                      <span>📦 {d.quantity} {d.unit}</span>
+                      {d.supplier&&<span>🏭 {d.supplier}</span>}
+                      {d.invoiceNo&&<span>🧾 {d.invoiceNo}</span>}
+                      {d.batchNo&&<span>🔢 {d.batchNo}</span>}
+                      <span>📅 Exp: {fmtDate(d.expiryDate)}</span>
+                    </div>
+                    <button style={{...css.btnGhost,padding:"8px"}} onClick={()=>setEditing(d)}>✏️ Edit / View Details</button>
+                  </div>
+                );
+              })
+          }
+        </div>
+      );
+    }
+
+    // ── EDIT ──────────────────────────────────────────────────────────────────
+    function EditPage({ drug, drugs, saveDrugs, suppliers, onBack }) {
+      const [f, setF]       = useState({...drug});
+      const [confirm, setC] = useState(false);
+      const set = (k,v) => setF(p=>({...p,[k]:v}));
+
+      return (
+        <div style={css.page}>
+          <button style={{...css.btnGhost,width:"auto",padding:"7px 14px",marginBottom:13}} onClick={onBack}>← Back</button>
+          <div style={css.formCard}>
+            <div style={{fontSize:16,fontWeight:700,marginBottom:14}}>✏️ Edit Drug</div>
+            <FG label="DRUG NAME *" value={f.name} onChange={v=>set("name",v)} req />
+            <div style={css.row2}>
+              <div>
+                <label style={css.label}>DRUG TYPE</label>
+                <select style={css.select} value={f.drugType} onChange={e=>set("drugType",e.target.value)}>
+                  {DRUG_TYPES.map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={css.label}>PACKAGE TYPE</label>
+                <select style={css.select} value={f.packageType} onChange={e=>set("packageType",e.target.value)}>
+                  {PKG_TYPES.map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+            </div>
+            <div style={css.row2}>
+              <FG label="QUANTITY" value={f.quantity} onChange={v=>set("quantity",v)} type="number" />
+              <div>
+                <label style={css.label}>UNIT</label>
+                <select style={css.select} value={f.unit} onChange={e=>set("unit",e.target.value)}>
+                  {UNITS.map(u=><option key={u}>{u}</option>)}
+                </select>
+              </div>
+            </div>
+            <div style={css.fg}>
+              <label style={css.label}>SUPPLIER</label>
+              <select style={css.select} value={f.supplier||""} onChange={e=>set("supplier",e.target.value)}>
+                <option value="">— Select supplier —</option>
+                {suppliers.map(s=><option key={s.id} value={s.name}>{s.name}</option>)}
+              </select>
+            </div>
+            <FG label="INVOICE NUMBER" value={f.invoiceNo} onChange={v=>set("invoiceNo",v)} />
+            <FG label="BATCH / LOT #"  value={f.batchNo}   onChange={v=>set("batchNo",v)} />
+            <div style={css.row2}>
+              <FG label="MFG DATE"     value={f.mfgDate}    onChange={v=>set("mfgDate",v)}    type="date" />
+              <FG label="EXPIRY DATE *" value={f.expiryDate} onChange={v=>set("expiryDate",v)} type="date" req />
+            </div>
+            <button style={css.btnGreen} onClick={()=>{ saveDrugs(drugs.map(d=>d.id===f.id?f:d)); onBack(); }}>💾 Save Changes</button>
+            {!confirm
+              ? <button style={{...css.btnGhost,borderColor:C.red,color:C.red}} onClick={()=>setC(true)}>🗑️ Delete Drug</button>
+              : <div style={{background:C.redBg,border:`1px solid ${C.red}44`,borderRadius:10,padding:13}}>
+                  <div style={{marginBottom:9,fontWeight:600,color:C.red}}>⚠️ Delete "{drug.name}"? Cannot be undone.</div>
+                  <div style={{display:"flex",gap:8}}>
+                    <button style={css.btnRed} onClick={()=>{ saveDrugs(drugs.filter(d=>d.id!==drug.id)); onBack(); }}>Yes, Delete</button>
+                    <button style={css.btnGhost} onClick={()=>setC(false)}>Cancel</button>
+                  </div>
+                </div>
+            }
+          </div>
+        </div>
+      );
+    }
+
+    // ── ADD ───────────────────────────────────────────────────────────────────
+    function AddPage({ drugs, saveDrugs, suppliers, onDone }) {
+      const blank = { name:"", drugType:"Tablet", packageType:"Box", quantity:0, unit:"Tablets", supplier:"", invoiceNo:"", batchNo:"", mfgDate:"", expiryDate:"" };
+      const [f, setF]   = useState({...blank});
+      const [msg, setMsg] = useState("");
+      const set = (k,v) => setF(p=>({...p,[k]:v}));
+
+      const add = () => {
+        if (!f.name.trim())  { setMsg("Drug name is required.");  return; }
+        if (!f.expiryDate)   { setMsg("Expiry date is required."); return; }
+        saveDrugs([...drugs, {...f, id:uid(), quantity:Number(f.quantity)||0, addedDate:todayStr()}]);
+        setF({...blank});
+        setMsg("ok");
+        setTimeout(()=>{ setMsg(""); onDone(); }, 700);
+      };
+
+      return (
+        <div style={css.page}>
+          <div style={css.formCard}>
+            <div style={{fontSize:16,fontWeight:700,marginBottom:14}}>➕ Add New Drug</div>
+            {msg && <div style={css.msg(msg==="ok")}>{msg==="ok"?"✅ Drug added!":msg}</div>}
+            <FG label="DRUG NAME *" value={f.name} onChange={v=>set("name",v)} placeholder="e.g. Amoxicillin 500mg" req />
+            <div style={css.row2}>
+              <div>
+                <label style={css.label}>DRUG TYPE</label>
+                <select style={css.select} value={f.drugType} onChange={e=>set("drugType",e.target.value)}>
+                  {DRUG_TYPES.map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={css.label}>PACKAGE TYPE</label>
+                <select style={css.select} value={f.packageType} onChange={e=>set("packageType",e.target.value)}>
+                  {PKG_TYPES.map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+            </div>
+            <div style={css.row2}>
+              <FG label="QUANTITY" value={f.quantity} onChange={v=>set("quantity",v)} type="number" />
+              <div>
+                <label style={css.label}>UNIT</label>
+                <select style={css.select} value={f.unit} onChange={e=>set("unit",e.target.value)}>
+                  {UNITS.map(u=><option key={u}>{u}</option>)}
+                </select>
+              </div>
+            </div>
+            <div style={css.fg}>
+              <label style={css.label}>SUPPLIER</label>
+              <select style={css.select} value={f.supplier} onChange={e=>set("supplier",e.target.value)}>
+                <option value="">— Select supplier —</option>
+                {suppliers.map(s=><option key={s.id} value={s.name}>{s.name}</option>)}
+              </select>
+            </div>
+            <FG label="INVOICE NUMBER" value={f.invoiceNo} onChange={v=>set("invoiceNo",v)} placeholder="e.g. INV-2401" />
+            <FG label="BATCH / LOT #"  value={f.batchNo}   onChange={v=>set("batchNo",v)}   placeholder="e.g. B0012" />
+            <div style={css.row2}>
+              <FG label="MFG DATE"      value={f.mfgDate}    onChange={v=>set("mfgDate",v)}    type="date" />
+              <FG label="EXPIRY DATE *" value={f.expiryDate} onChange={v=>set("expiryDate",v)} type="date" req />
+            </div>
+            <button style={css.btnGreen} onClick={add}>✓ Add to Inventory</button>
+            <button style={css.btnGhost} onClick={()=>setF({...blank})}>✕ Clear Form</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── DISPENSE ──────────────────────────────────────────────────────────────
+    function DispensePage({ drugs, saveDrugs, log, saveLog }) {
+      const [date, setDate] = useState(todayStr());
+      const [qtys, setQtys] = useState({});
+      const [msg,  setMsg]  = useState("");
+
+      const dayLog     = log[date] || [];
+      const active     = drugs.filter(d=>stockStatus(d)!=="expired" && d.quantity>0);
+      const setQty     = (id,v) => setQtys(q=>({...q,[id]:Math.max(0,v)}));
+
+      const dispense = drug => {
+        const qty = qtys[drug.id]||0;
+        if (qty<=0)           { setMsg("err:Set a quantity first.");                          setTimeout(()=>setMsg(""),2000); return; }
+        if (qty>drug.quantity){ setMsg(`err:Only ${drug.quantity} ${drug.unit} in stock.`);  setTimeout(()=>setMsg(""),2500); return; }
+        saveDrugs(drugs.map(d=>d.id===drug.id?{...d,quantity:d.quantity-qty}:d));
+        saveLog({...log,[date]:[...dayLog,{drugId:drug.id,name:drug.name,type:drug.drugType,qty,unit:drug.unit,time:new Date().toLocaleTimeString()}]});
+        setQtys(q=>({...q,[drug.id]:0}));
+        setMsg(`ok:Dispensed ${qty} ${drug.unit} of ${drug.name}`);
+        setTimeout(()=>setMsg(""),2500);
+      };
+
+      const undo = idx => {
+        const e = dayLog[idx];
+        saveDrugs(drugs.map(d=>d.id===e.drugId?{...d,quantity:d.quantity+e.qty}:d));
+        saveLog({...log,[date]:dayLog.filter((_,i)=>i!==idx)});
+      };
+
+      const isErr = msg.startsWith("err:");
+      const msgTxt = msg.replace(/^(ok|err):/,"");
+
+      return (
+        <div style={css.page}>
+          <div style={css.dateNav}>
+            <button style={css.dateNavBtn} onClick={()=>setDate(addDays(date,-1))}>‹</button>
+            <div style={{textAlign:"center"}}>
+              <div style={{fontWeight:700,fontSize:14}}>{date===todayStr()?"Today":fmtDate(date)}</div>
+              <div style={{fontSize:11,color:C.textDim}}>{new Date(date+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
+            </div>
+            <button style={css.dateNavBtn} onClick={()=>setDate(addDays(date,1))}>›</button>
+          </div>
+
+          {msg && <div style={css.msg(!isErr)}>{msgTxt}</div>}
+
+          {dayLog.length>0 && <>
+            <div style={css.secTitle}>DISPENSED — {fmtDate(date)}</div>
+            {dayLog.map((e,i)=>(
+              <div key={i} style={css.dispRow}>
+                <div>
+                  <div style={{fontWeight:700,fontSize:14}}>{e.name}</div>
+                  <div style={{fontSize:12,color:C.textMid}}>{e.type} · {e.time}</div>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:9}}>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontWeight:700,color:C.red}}>−{e.qty}</div>
+                    <div style={{fontSize:11,color:C.textDim}}>{e.unit}</div>
+                  </div>
+                  <button title="Undo" style={{background:"none",border:"none",color:C.textDim,cursor:"pointer",fontSize:15}} onClick={()=>undo(i)}>↩</button>
+                </div>
+              </div>
+            ))}
+            <div style={{borderTop:`1px solid ${C.border}`,margin:"13px 0"}}/>
+          </>}
+
+          <div style={css.secTitle}>DISPENSE DRUGS</div>
+          {active.length===0
+            ? <div style={css.empty}>No active drugs to dispense</div>
+            : active.map(drug=>(
+              <div key={drug.id} style={css.card}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:5}}>
+                  <div>
+                    <div style={{fontWeight:700,fontSize:15}}>{drug.name}</div>
+                    <div style={{marginTop:4}}>
+                      <span style={css.badge(C.purple,"#3b0764")}>{drug.drugType}</span>
+                      <span style={css.badge(C.green,C.greenBg)}>In Stock</span>
+                    </div>
+                  </div>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontWeight:800,fontSize:21}}>{drug.quantity}</div>
+                    <div style={{fontSize:11,color:C.textDim}}>{drug.unit}</div>
+                  </div>
+                </div>
+                <div style={{fontSize:12,color:C.textMid,marginBottom:9}}>
+                  🏭 {drug.supplier||"—"} &nbsp; 📅 {fmtDate(drug.expiryDate)}
+                </div>
+                <div style={{display:"flex",gap:9,alignItems:"center"}}>
+                  <div style={css.dispCtrl}>
+                    <button style={css.dispBtn} onClick={()=>setQty(drug.id,(qtys[drug.id]||0)-1)}>−</button>
+                    <span style={{minWidth:36,textAlign:"center",fontWeight:700}}>{qtys[drug.id]||0}</span>
+                    <button style={css.dispBtn} onClick={()=>setQty(drug.id,(qtys[drug.id]||0)+1)}>+</button>
+                  </div>
+                  <button style={{...css.btnGreen,margin:0,flex:1,padding:"9px",fontSize:14}} onClick={()=>dispense(drug)}>Dispense</button>
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      );
+    }
+
+    // ── EXPIRY ────────────────────────────────────────────────────────────────
+    function ExpiryPage({ drugs, saveDrugs }) {
+      const [editing, setEditing] = useState(null);
+      if (editing) return <EditPage drug={editing} drugs={drugs} saveDrugs={saveDrugs} suppliers={[]} onBack={()=>setEditing(null)} />;
+
+      const expired  = drugs.filter(d=>diffDays(d.expiryDate)<=0);
+      const expiring = drugs.filter(d=>diffDays(d.expiryDate)>0&&diffDays(d.expiryDate)<=90);
+      const safe     = drugs.filter(d=>diffDays(d.expiryDate)>90);
+
+      const Section = ({title,color,bg,list}) => (
+        <>
+          <div style={{...css.secTitle,color}}>{title} ({list.length})</div>
+          <div style={{background:bg,border:`1px solid ${color}33`,borderRadius:10,padding:list.length?9:13,marginBottom:13}}>
+            {list.length===0
+              ? <div style={{color:C.textDim,textAlign:"center"}}>None</div>
+              : list.map(d=>(
+                <div key={d.id} style={{background:C.card,borderRadius:9,padding:11,marginBottom:7}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <div style={{fontWeight:700}}>{d.name}</div>
+                    <div style={{fontWeight:700,color,fontSize:13}}>{fmtDate(d.expiryDate)}</div>
+                  </div>
+                  <div style={{fontSize:12,color:C.textMid,marginBottom:7}}>
+                    📦 {d.quantity} {d.unit} &nbsp; 🏭 {d.supplier||"—"} &nbsp; 🔢 {d.batchNo||"—"}
+                    {diffDays(d.expiryDate)>0
+                      ? <span style={{color}}> · {diffDays(d.expiryDate)} days left</span>
+                      : <span style={{color:C.red}}> · Expired</span>}
+                  </div>
+                  <button style={{...css.btnGhost,padding:"7px",fontSize:13}} onClick={()=>setEditing(d)}>✏️ Edit Details</button>
+                </div>
+              ))
+            }
+          </div>
+        </>
+      );
+
+      return (
+        <div style={css.page}>
+          <Section title="● EXPIRED"                color={C.red}   bg={C.redBg}   list={expired}  />
+          <Section title="● EXPIRING WITHIN 3 MONTHS" color={C.amber} bg={C.amberBg} list={expiring} />
+          <Section title="● SAFE STOCK"             color={C.green} bg={C.greenBg} list={safe}     />
+        </div>
+      );
+    }
+
+    // ── SUPPLIERS ─────────────────────────────────────────────────────────────
+    function SuppliersPage({ suppliers, saveSup }) {
+      const blank = { name:"", contact:"", phone:"", email:"", address:"" };
+      const [f, setF]       = useState({...blank});
+      const [show, setShow] = useState(false);
+      const [msg,  setMsg]  = useState("");
+      const set = (k,v) => setF(p=>({...p,[k]:v}));
+
+      const add = () => {
+        if (!f.name.trim()) { setMsg("err:Name required."); return; }
+        saveSup([...suppliers, {...f, id:uid(), addedDate:todayStr()}]);
+        setF({...blank}); setShow(false);
+        setMsg("ok:Supplier added!");
+        setTimeout(()=>setMsg(""),2000);
+      };
+
+      const isErr = msg.startsWith("err:");
+      return (
+        <div style={css.page}>
+          {msg && <div style={css.msg(!isErr)}>{msg.replace(/^(ok|err):/,"")}</div>}
+          <button style={{...css.btnGreen,marginBottom:13}} onClick={()=>setShow(s=>!s)}>
+            {show?"✕ Cancel":"➕ Add New Supplier"}
+          </button>
+          {show && (
+            <div style={css.formCard}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:13}}>🏭 New Supplier</div>
+              <FG label="SUPPLIER NAME *" value={f.name}    onChange={v=>set("name",v)}    placeholder="e.g. MediPharm Ltd" req />
+              <FG label="CONTACT PERSON"  value={f.contact} onChange={v=>set("contact",v)} placeholder="e.g. John Smith" />
+              <FG label="PHONE"           value={f.phone}   onChange={v=>set("phone",v)}   placeholder="+94 77 …" />
+              <FG label="EMAIL"           value={f.email}   onChange={v=>set("email",v)}   placeholder="supplier@email.com" />
+              <FG label="ADDRESS"         value={f.address} onChange={v=>set("address",v)} placeholder="Street, City" />
+              <button style={css.btnGreen} onClick={add}>✓ Save Supplier</button>
+            </div>
+          )}
+          <div style={css.secTitle}>ALL SUPPLIERS ({suppliers.length})</div>
+          {suppliers.length===0
+            ? <div style={css.empty}>No suppliers added yet</div>
+            : suppliers.map(s=>(
+              <div key={s.id} style={css.card}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                  <div>
+                    <div style={{fontWeight:700,fontSize:15,marginBottom:4}}>{s.name}</div>
+                    {s.contact&&<div style={{fontSize:13,color:C.textMid}}>👤 {s.contact}</div>}
+                    {s.phone  &&<div style={{fontSize:13,color:C.textMid}}>📞 {s.phone}</div>}
+                    {s.email  &&<div style={{fontSize:13,color:C.textMid}}>✉️ {s.email}</div>}
+                    {s.address&&<div style={{fontSize:13,color:C.textMid}}>📍 {s.address}</div>}
+                  </div>
+                  <button style={css.btnRed} onClick={()=>saveSup(suppliers.filter(x=>x.id!==s.id))}>Delete</button>
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
